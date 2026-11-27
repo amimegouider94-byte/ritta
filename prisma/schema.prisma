@@ -1,0 +1,1126 @@
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ─────────────────────────────────────────────
+// AUTH & SECURITY
+// ─────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  name          String
+  email         String    @unique
+  emailVerified DateTime?
+  password      String?
+  image         String?
+  role          Role      @default(VENDEUR)
+  actif         Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sessions      Session[]
+  accounts      Account[]
+  auditLogs     AuditLog[]
+  mouvements    MouvementStock[]
+  mouvementsProduits MouvementStockProduit[]
+  ventes        Vente[]
+  retoursCommerce RetourCommerce[]
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+enum Role {
+  PROPRIETAIRE
+  COMPTABLE
+  CHEF_ATELIER
+  MAGASINIER
+  VENDEUR
+}
+
+// ─────────────────────────────────────────────
+// SOCIÉTÉ & PARAMÈTRES
+// ─────────────────────────────────────────────
+
+model Societe {
+  id               String  @id @default(cuid())
+  raisonSociale    String
+  matriculeFiscal  String?
+  registreCommerce String?
+  adresse          String?
+  telephone        String?
+  email            String?
+  rib              String?
+  logo             String? // chemin du fichier logo
+  // Paramètres fiscaux (en millimes ou pourcentage)
+  tvaDefaut        Int     @default(19) // %
+  timbreFiscal     Int     @default(1000) // millimes
+  timbreActif      Boolean @default(true)
+  rasDefaut        Int     @default(0) // % retenue à la source
+  rasActif         Boolean @default(false)
+  rasSeuilMillimes Int     @default(1000000) // seuil d'application RAS
+  frauxGenerauxPct Int     @default(15) // % frais généraux pour coût de revient
+  margeCiblePct    Int     @default(30) // % marge cible par défaut
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+// ─────────────────────────────────────────────
+// CLIENTS
+// ─────────────────────────────────────────────
+
+model Client {
+  id              String       @id @default(cuid())
+  type            TypeClient   @default(PARTICULIER)
+  nom             String
+  prenom          String?
+  telephone       String?
+  email           String?
+  adresse         String?
+  matriculeFiscal String?      // si professionnel
+  notes           String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  deletedAt       DateTime?
+
+  mesures         Mesure[]
+  commandes       Commande[]
+  devis           Devis[]
+  factures        FactureClient[]
+  ventes          Vente[]
+}
+
+enum TypeClient {
+  PARTICULIER
+  PROFESSIONNEL
+}
+
+model Mesure {
+  id              String    @id @default(cuid())
+  clientId        String
+  dateReleve      DateTime  @default(now())
+  poitrine        Float?
+  taille          Float?
+  hanches         Float?
+  epaule          Float?
+  longManche      Float?
+  longJambe       Float?
+  entrejambe      Float?
+  cou             Float?
+  poignet         Float?
+  notes           String?
+  createdAt       DateTime  @default(now())
+
+  client          Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+}
+
+// ─────────────────────────────────────────────
+// FOURNISSEURS
+// ─────────────────────────────────────────────
+
+model Fournisseur {
+  id                String             @id @default(cuid())
+  nom               String
+  contact           String?
+  telephone         String?
+  email             String?
+  adresse           String?
+  matriculeFiscal   String?
+  delaiLivraison    Int?               // jours
+  conditionsPaiement String?
+  notes             String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  deletedAt         DateTime?
+
+  articles          Article[]          // fournisseur habituel
+  bonsCommande      BonCommande[]
+  tarifsHistorique  TarifFournisseur[]
+  facturesFourn     FactureFournisseur[]
+}
+
+model TarifFournisseur {
+  id            String      @id @default(cuid())
+  fournisseurId String
+  articleId     String
+  prixMillimes  Int         // prix unitaire en millimes
+  dateDebut     DateTime
+  dateFin       DateTime?
+  createdAt     DateTime    @default(now())
+
+  fournisseur   Fournisseur @relation(fields: [fournisseurId], references: [id])
+  article       Article     @relation(fields: [articleId], references: [id])
+}
+
+// ─────────────────────────────────────────────
+// ARTICLES (MATIÈRES / FOURNITURES)
+// ─────────────────────────────────────────────
+
+model Article {
+  id              String         @id @default(cuid())
+  reference       String         @unique
+  nom             String
+  categorie       CategorieArticle
+  unite           UniteArticle
+  laize           Float?         // largeur en cm, pour les tissus
+  seuilMinimum    Float          @default(0)
+  emplacement     String?
+  fournisseurId   String?
+  description     String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  deletedAt       DateTime?
+
+  fournisseur     Fournisseur?   @relation(fields: [fournisseurId], references: [id])
+  variantes       VarianteArticle[]
+  mouvements      MouvementStock[]
+  lignesNomenc    LigneNomenclature[]
+  lignesBonCmd    LigneBonCommande[]
+  lignesReception LigneBonReception[]
+  tarifsHistorique TarifFournisseur[]
+  besoins         BesoinFourniture[]
+}
+
+enum CategorieArticle {
+  TISSU
+  DOUBLURE
+  FIL
+  BOUTON
+  FERMETURE
+  ETIQUETTE
+  EMBALLAGE
+  ELASTIQUE
+  AUTRE
+}
+
+enum UniteArticle {
+  METRE
+  PIECE
+  BOBINE
+  KG
+  ROULEAU
+}
+
+model VarianteArticle {
+  id        String   @id @default(cuid())
+  articleId String
+  couleur   String?
+  laize     Float?
+  notes     String?
+  createdAt DateTime @default(now())
+
+  article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+}
+
+// ─────────────────────────────────────────────
+// STOCK — MOUVEMENTS
+// ─────────────────────────────────────────────
+
+model MouvementStock {
+  id            String           @id @default(cuid())
+  articleId     String
+  type          TypeMouvement
+  quantite      Float            // positif = entrée, négatif = sortie
+  quantiteAvant Float            // stock avant mouvement (dénormalisé pour historique)
+  coutUnitaire  Int              @default(0) // millimes, coût au moment du mouvement
+  reference     String?          // ex: "OF-2026-0001", "BC-2026-0003"
+  motif         String?
+  userId        String
+  createdAt     DateTime         @default(now())
+
+  article       Article          @relation(fields: [articleId], references: [id])
+  user          User             @relation(fields: [userId], references: [id])
+  ofEtape       EtapeProduction? @relation(fields: [ofEtapeId], references: [id])
+  ofEtapeId     String?
+}
+
+enum TypeMouvement {
+  ENTREE
+  SORTIE
+  AJUSTEMENT
+  RETOUR
+  COUPE_OF
+  RECEPTION
+  INVENTAIRE
+}
+
+// ─────────────────────────────────────────────
+// CATALOGUE MODÈLES
+// ─────────────────────────────────────────────
+
+model Modele {
+  id                String              @id @default(cuid())
+  nom               String
+  categorie         CategorieModele
+  description       String?
+  photo             String?
+  taillesDisponibles String?            // JSON: ["XS","S","M","L","XL"]
+  tempsCoupeMins    Int                 @default(0)
+  tempsMontMins     Int                 @default(0)
+  tempsFinMins      Int                 @default(0)
+  tempsRepMins      Int                 @default(0)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  deletedAt         DateTime?
+
+  nomenclature      LigneNomenclature[]
+  lignesCommande    LigneCommande[]
+  barem             BaremePiece[]
+  produitsFinis     ProduitFini[]
+}
+
+enum CategorieModele {
+  CHEMISE
+  PANTALON
+  ROBE
+  VESTE
+  JUPE
+  COSTUME
+  UNIFORME
+  RETOUCHE
+  AUTRE
+}
+
+model LigneNomenclature {
+  id              String   @id @default(cuid())
+  modeleId        String
+  articleId       String
+  quantiteParPiece Float    // ex: 2.5 mètres par robe
+  chutePct        Float    @default(0) // % de perte (ex: 5 pour 5%)
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  modele          Modele   @relation(fields: [modeleId], references: [id], onDelete: Cascade)
+  article         Article  @relation(fields: [articleId], references: [id])
+}
+
+// ─────────────────────────────────────────────
+// DEVIS & COMMANDES
+// ─────────────────────────────────────────────
+
+model Devis {
+  id              String       @id @default(cuid())
+  numero          String       @unique // DV-2026-0001
+  clientId        String
+  dateValidite    DateTime
+  statut          StatutDevis  @default(BROUILLON)
+  notes           String?
+  totalHtMillimes Int          @default(0)
+  tvaMillimes     Int          @default(0)
+  totalTtcMillimes Int         @default(0)
+  convertEnCmd    Boolean      @default(false)
+  commandeId      String?      @unique
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  deletedAt       DateTime?
+
+  client          Client       @relation(fields: [clientId], references: [id])
+  commande        Commande?    @relation(fields: [commandeId], references: [id])
+  lignes          LigneDevis[]
+}
+
+enum StatutDevis {
+  BROUILLON
+  ENVOYE
+  ACCEPTE
+  REFUSE
+  EXPIRE
+}
+
+model LigneDevis {
+  id              String   @id @default(cuid())
+  devisId         String
+  modeleId        String?
+  description     String
+  taille          String?
+  quantite        Float
+  prixUnitaireHt  Int      // millimes
+  remisePct       Float    @default(0)
+  tvaPct          Int      @default(19)
+  totalHtMillimes Int      @default(0)
+  createdAt       DateTime @default(now())
+
+  devis           Devis    @relation(fields: [devisId], references: [id], onDelete: Cascade)
+}
+
+model Commande {
+  id                String         @id @default(cuid())
+  numero            String         @unique // CMD-2026-0001
+  clientId          String
+  type              TypeCommande
+  statut            StatutCommande @default(BROUILLON)
+  dateLivraisonPrev DateTime?
+  acompteMillimes   Int            @default(0)
+  notes             String?
+  piecesJointes     String?        // JSON array of file paths
+  totalHtMillimes   Int            @default(0)
+  tvaMillimes       Int            @default(0)
+  totalTtcMillimes  Int            @default(0)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  deletedAt         DateTime?
+
+  client            Client         @relation(fields: [clientId], references: [id])
+  lignes            LigneCommande[]
+  ordresFabrication OrdreFabrication[]
+  factures          FactureClient[]
+  devisOrigine      Devis?
+}
+
+enum TypeCommande {
+  SUR_MESURE
+  RETOUCHE
+  SERIE
+  FACON
+}
+
+enum StatutCommande {
+  BROUILLON
+  CONFIRMEE
+  EN_PRODUCTION
+  PRETE
+  LIVREE
+  ANNULEE
+}
+
+model LigneCommande {
+  id              String    @id @default(cuid())
+  commandeId      String
+  modeleId        String?
+  description     String
+  taille          String?
+  quantite        Float
+  prixUnitaireHt  Int       // millimes
+  remisePct       Float     @default(0)
+  tvaPct          Int       @default(19)
+  totalHtMillimes Int       @default(0)
+  createdAt       DateTime  @default(now())
+
+  commande        Commande  @relation(fields: [commandeId], references: [id], onDelete: Cascade)
+  modele          Modele?   @relation(fields: [modeleId], references: [id])
+}
+
+// ─────────────────────────────────────────────
+// PRODUCTION (ORDRES DE FABRICATION)
+// ─────────────────────────────────────────────
+
+model OrdreFabrication {
+  id                String           @id @default(cuid())
+  numero            String           @unique // OF-2026-0001
+  commandeId        String?
+  varianteProduitId String?
+  statut            StatutOF         @default(EN_ATTENTE)
+  quantite          Int
+  modeleNom         String
+  taille            String?
+  dateDebutPrev     DateTime?
+  dateFinPrev       DateTime?
+  dateDebutReel     DateTime?
+  dateFinReel       DateTime?
+  notes             String?
+  coutMatieresReel  Int              @default(0) // millimes
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  deletedAt         DateTime?
+
+  commande          Commande?        @relation(fields: [commandeId], references: [id])
+  varianteProduit   VarianteProduit? @relation(fields: [varianteProduitId], references: [id])
+  etapes            EtapeProduction[]
+  besoins           BesoinFourniture[]
+}
+
+enum StatutOF {
+  EN_ATTENTE
+  COUPE
+  MONTAGE
+  FINITION
+  REPASSAGE
+  CONTROLE
+  EMBALLAGE
+  TERMINE
+}
+
+model EtapeProduction {
+  id            String          @id @default(cuid())
+  ofId          String
+  type          TypeEtape
+  statut        StatutEtape     @default(EN_ATTENTE)
+  employeId     String?
+  dateDebutPrev DateTime?
+  dateFinPrev   DateTime?
+  dateDebutReel DateTime?
+  dateFinReel   DateTime?
+  tempsPasseMins Int            @default(0)
+  rebuts        Int             @default(0)
+  notes         String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  of            OrdreFabrication @relation(fields: [ofId], references: [id], onDelete: Cascade)
+  employe       Employe?        @relation(fields: [employeId], references: [id])
+  mouvements    MouvementStock[]
+}
+
+enum TypeEtape {
+  COUPE
+  MONTAGE
+  FINITION
+  REPASSAGE
+  CONTROLE_QUALITE
+  EMBALLAGE
+}
+
+enum StatutEtape {
+  EN_ATTENTE
+  EN_COURS
+  TERMINE
+  BLOQUE
+}
+
+// ─────────────────────────────────────────────
+// BESOINS EN FOURNITURES
+// ─────────────────────────────────────────────
+
+model BesoinFourniture {
+  id                    String           @id @default(cuid())
+  ofId                  String?
+  articleId             String
+  besoinBrut            Float
+  stockDisponible       Float            @default(0)
+  dejaCommande          Float            @default(0)
+  besoinNet             Float            @default(0)
+  statut                StatutBesoin     @default(EN_ATTENTE)
+  manuel                Boolean          @default(false)
+  valideParId           String?
+  notes                 String?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  of                    OrdreFabrication? @relation(fields: [ofId], references: [id])
+  article               Article          @relation(fields: [articleId], references: [id])
+}
+
+enum StatutBesoin {
+  EN_ATTENTE
+  COMMANDE
+  RECU
+  COUVERT
+}
+
+// ─────────────────────────────────────────────
+// ACHATS (BONS DE COMMANDE & RÉCEPTIONS)
+// ─────────────────────────────────────────────
+
+model BonCommande {
+  id              String              @id @default(cuid())
+  numero          String              @unique // BC-2026-0001
+  fournisseurId   String
+  statut          StatutBonCommande   @default(BROUILLON)
+  dateCommande    DateTime            @default(now())
+  dateLivrPrev    DateTime?
+  totalHtMillimes Int                 @default(0)
+  notes           String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  deletedAt       DateTime?
+
+  fournisseur     Fournisseur         @relation(fields: [fournisseurId], references: [id])
+  lignes          LigneBonCommande[]
+  receptions      BonReception[]
+}
+
+enum StatutBonCommande {
+  BROUILLON
+  ENVOYE
+  PARTIELLEMENT_RECU
+  RECU
+  ANNULE
+}
+
+model LigneBonCommande {
+  id              String       @id @default(cuid())
+  bonCommandeId   String
+  articleId       String
+  quantite        Float
+  quantiteRecue   Float        @default(0)
+  prixUnitMillimes Int         // millimes
+  totalMillimes   Int          @default(0)
+  createdAt       DateTime     @default(now())
+
+  bonCommande     BonCommande  @relation(fields: [bonCommandeId], references: [id], onDelete: Cascade)
+  article         Article      @relation(fields: [articleId], references: [id])
+}
+
+model BonReception {
+  id            String               @id @default(cuid())
+  numero        String               @unique // BR-2026-0001
+  bonCommandeId String?
+  fournisseurId String?
+  dateReception DateTime             @default(now())
+  statut        StatutReception      @default(BROUILLON)
+  notes         String?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  bonCommande   BonCommande?         @relation(fields: [bonCommandeId], references: [id])
+  lignes        LigneBonReception[]
+  factures      FactureFournisseur[]
+}
+
+enum StatutReception {
+  BROUILLON
+  VALIDE
+}
+
+model LigneBonReception {
+  id              String       @id @default(cuid())
+  bonReceptionId  String
+  articleId       String
+  quantiteRecue   Float
+  prixUnitMillimes Int         @default(0)
+  totalMillimes   Int          @default(0)
+  createdAt       DateTime     @default(now())
+
+  bonReception    BonReception @relation(fields: [bonReceptionId], references: [id], onDelete: Cascade)
+  article         Article      @relation(fields: [articleId], references: [id])
+}
+
+// ─────────────────────────────────────────────
+// FACTURATION CLIENT
+// ─────────────────────────────────────────────
+
+model FactureClient {
+  id               String          @id @default(cuid())
+  numero           String          @unique // FA-2026-0001
+  type             TypeFacture     @default(FACTURE)
+  clientId         String
+  commandeId       String?
+  statut           StatutFacture   @default(BROUILLON)
+  dateEmission     DateTime        @default(now())
+  dateEcheance     DateTime?
+  totalHtMillimes  Int             @default(0)
+  tvaMillimes      Int             @default(0)
+  timbreMillimes   Int             @default(0)
+  rasMillimes      Int             @default(0)
+  totalTtcMillimes Int             @default(0)
+  netAPayerMillimes Int            @default(0)
+  totalPayeMillimes Int            @default(0)
+  notes            String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  deletedAt        DateTime?
+
+  client           Client          @relation(fields: [clientId], references: [id])
+  commande         Commande?       @relation(fields: [commandeId], references: [id])
+  lignes           LigneFacture[]
+  paiements        Paiement[]
+  avoirs           Avoir[]
+}
+
+enum TypeFacture {
+  DEVIS
+  FACTURE
+  FACTURE_ACOMPTE
+  AVOIR
+  BON_LIVRAISON
+}
+
+enum StatutFacture {
+  BROUILLON
+  ENVOYEE
+  PARTIELLEMENT_PAYEE
+  PAYEE
+  EN_RETARD
+  ANNULEE
+}
+
+model LigneFacture {
+  id              String       @id @default(cuid())
+  factureId       String
+  designation     String
+  quantite        Float
+  prixUnitHtMillimes Int       // millimes
+  remisePct       Float        @default(0)
+  tvaPct          Int          @default(19)
+  totalHtMillimes Int          @default(0)
+  totalTtcMillimes Int         @default(0)
+  createdAt       DateTime     @default(now())
+
+  facture         FactureClient @relation(fields: [factureId], references: [id], onDelete: Cascade)
+}
+
+model Paiement {
+  id            String        @id @default(cuid())
+  factureId     String
+  montantMillimes Int
+  mode          ModePaiement
+  dateReglement DateTime      @default(now())
+  reference     String?       // numéro chèque, ordre virement...
+  notes         String?
+  createdAt     DateTime      @default(now())
+
+  facture       FactureClient @relation(fields: [factureId], references: [id], onDelete: Cascade)
+}
+
+enum ModePaiement {
+  ESPECES
+  CHEQUE
+  VIREMENT
+  EFFET
+  AUTRE
+}
+
+model Avoir {
+  id               String        @id @default(cuid())
+  numero           String        @unique // AV-2026-0001
+  factureOrigineId String
+  montantMillimes  Int
+  motif            String?
+  dateEmission     DateTime      @default(now())
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  factureOrigine   FactureClient @relation(fields: [factureOrigineId], references: [id])
+}
+
+// ─────────────────────────────────────────────
+// FACTURES FOURNISSEURS
+// ─────────────────────────────────────────────
+
+model FactureFournisseur {
+  id               String       @id @default(cuid())
+  numero           String       @unique
+  fournisseurId    String
+  bonReceptionId   String?
+  dateFacture      DateTime
+  dateEcheance     DateTime?
+  totalHtMillimes  Int          @default(0)
+  tvaMillimes      Int          @default(0)
+  totalTtcMillimes Int          @default(0)
+  totalPayeMillimes Int         @default(0)
+  statut           StatutFactureFourn @default(EN_ATTENTE)
+  notes            String?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  fournisseur      Fournisseur  @relation(fields: [fournisseurId], references: [id])
+  bonReception     BonReception? @relation(fields: [bonReceptionId], references: [id])
+  paiements        PaiementFournisseur[]
+}
+
+enum StatutFactureFourn {
+  EN_ATTENTE
+  PARTIELLEMENT_PAYEE
+  PAYEE
+  EN_RETARD
+}
+
+model PaiementFournisseur {
+  id              String             @id @default(cuid())
+  factureId       String
+  montantMillimes Int
+  mode            ModePaiement
+  dateReglement   DateTime           @default(now())
+  reference       String?
+  notes           String?
+  createdAt       DateTime           @default(now())
+
+  facture         FactureFournisseur @relation(fields: [factureId], references: [id], onDelete: Cascade)
+}
+
+// ─────────────────────────────────────────────
+// NUMÉROTATION DOCUMENTS
+// ─────────────────────────────────────────────
+
+model Sequence {
+  id      String @id @default(cuid())
+  type    String // "FA", "CMD", "OF", "DV", "BC", "BR", "AV"
+  annee   Int
+  dernier Int    @default(0)
+
+  @@unique([type, annee])
+}
+
+// ─────────────────────────────────────────────
+// EMPLOYÉS
+// ─────────────────────────────────────────────
+
+model Employe {
+  id              String           @id @default(cuid())
+  nom             String
+  prenom          String
+  poste           PosteEmploye
+  telephone       String?
+  email           String?
+  dateEmbauche    DateTime?
+  modeRemuneration ModeRemuneration
+  salaireBase     Int              @default(0) // millimes/mois ou /jour
+  actif           Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  deletedAt       DateTime?
+
+  etapes          EtapeProduction[]
+  baremes         BaremePiece[]
+  lignesEtatPaie  LigneEtatPaie[]
+}
+
+enum PosteEmploye {
+  COUPEUR
+  COUTURIER
+  FINISSEUR
+  REPASSEUSE
+  CONTROLEUR
+  AUTRE
+}
+
+enum ModeRemuneration {
+  MENSUEL
+  JOURNALIER
+  A_LA_PIECE
+}
+
+model BaremePiece {
+  id         String   @id @default(cuid())
+  employeId  String
+  modeleId   String
+  typeEtape  TypeEtape
+  montantMillimes Int  // montant par pièce terminée
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  employe    Employe  @relation(fields: [employeId], references: [id], onDelete: Cascade)
+  modele     Modele   @relation(fields: [modeleId], references: [id])
+
+  @@unique([employeId, modeleId, typeEtape])
+}
+
+model EtatPaie {
+  id          String           @id @default(cuid())
+  periode     String           // "2026-10"
+  dateDebut   DateTime
+  dateFin     DateTime
+  statut      StatutEtatPaie   @default(BROUILLON)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  lignes      LigneEtatPaie[]
+}
+
+enum StatutEtatPaie {
+  BROUILLON
+  VALIDE
+  PAYE
+}
+
+model LigneEtatPaie {
+  id              String    @id @default(cuid())
+  etatPaieId      String
+  employeId       String
+  nbJours         Float     @default(0)
+  nbPieces        Int       @default(0)
+  montantMillimes Int       @default(0)
+  createdAt       DateTime  @default(now())
+
+  etatPaie        EtatPaie  @relation(fields: [etatPaieId], references: [id], onDelete: Cascade)
+  employe         Employe   @relation(fields: [employeId], references: [id])
+}
+
+// ─────────────────────────────────────────────
+// JOURNAL D'AUDIT
+// ─────────────────────────────────────────────
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String   // CREATE, UPDATE, DELETE, VALIDATE, CANCEL, LOGIN
+  entite     String   // "Commande", "FactureClient", etc.
+  entiteId   String?
+  details    String?  // JSON stringify des changements
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  user       User?    @relation(fields: [userId], references: [id])
+}
+
+// ─────────────────────────────────────────────
+// MODULE COMMERCE & VENTE MULTICANALE
+// ─────────────────────────────────────────────
+
+enum CanalVente {
+  BOUTIQUE_ATELIER   // Vente directe au showroom / atelier
+  INSTAGRAM          // Commande en DM / Story
+  FACEBOOK           // Messenger / Catalogue Facebook
+  SITE_WEB           // Boutique e-commerce
+  WHATSAPP           // Vente par échange WhatsApp
+  DEPOT_VENTE        // Dépôt chez un revendeur partenaire
+  AUTRE
+}
+
+enum StatutVente {
+  ENREGISTREE        // Vente saisie
+  EN_PREPARATION     // Emballage / repassage final
+  EXPEDIEE           // Remise au transporteur
+  LIVREE             // Livrée au client
+  ANNULEE            // Annulée avant expédition
+}
+
+enum StatutLivraison {
+  NON_LIVRABLE       // Retrait sur place / Vente comptoir
+  A_EXPEDIER         // Prêt à l'atelier
+  EXPEDIE            // En transit chez le livreur
+  EN_COURS           // En cours de livraison finale
+  LIVRE              // Remis avec succès
+  RETOURNE_REFUSE    // Refusé par le client ou non joignable (NPAI)
+}
+
+enum StatutCodReversement {
+  NON_APPLICABLE               // Paiement direct boutique ou virement d'avance
+  A_ENCAISSER_TRANSPORTEUR     // Livré ou en cours, argent chez le transporteur
+  REVERSE_ENCAISSE             // Virement bancaire reçu du transporteur
+  PERDU_COLIS_REFUSE           // Colis retourné : argent non perçu, frais transport perdus
+}
+
+enum TypeRetourCommerce {
+  ECHANGE_TAILLE               // Échange pour taille différente
+  COLIS_REFUSE_NPAI            // Colis non livré / refusé
+  RETOUCHE_COUTURE             // Ajustement demandé par la cliente
+  REMBOURSEMENT_DEFAUT         // Défaut de tissu/confection
+  CHANGEMENT_AVIS              // Rétractation standard
+}
+
+enum DestinationPieceRetour {
+  REMIS_EN_STOCK               // Vêtement parfait, remis en vente
+  RETOUCHE_ATELIER             // Réparation nécessaire avant revente
+  DEFFECTUEUX_PERTE            // Perte sèche
+}
+
+enum TypeMouvementProduit {
+  ENTREE_PRODUCTION            // Entrée suite à fin d'OF de collection (+)
+  VENTE                        // Sortie pour commande (-)
+  RETOUR_CLIENT                // Réintégration en stock suite à retour (+)
+  ECHANGE_SORTIE               // Sortie de la nouvelle taille échangée (-)
+  AJUSTEMENT_INVENTAIRE        // Ajustement physique (+/-)
+  REBUT_DEGRADATION            // Sortie pour dégradation (-)
+}
+
+enum DepotStock {
+  ATELIER                      // Emplacement par défaut : stock central atelier
+  BOUTIQUE                     // Stock exposé en showroom
+  RESERVE_WEB                  // Stock réservé aux commandes en ligne
+}
+
+// 1. Modèle Produit Fini (Fiche Vêtement de collection)
+model ProduitFini {
+  id                  String             @id @default(cuid())
+  reference           String             @unique // ex: PF-ROBE-JASMINE
+  nom                 String             // "Robe Jasmine en Soie"
+  collection          String?            // "Printemps 2026", "Capsule Aïd"
+  description         String?
+  modeleId            String?            // Lien optionnel vers la fiche technique Modele
+  
+  // Prix & Coûts standards (D-001 : millimes entiers)
+  prixVenteTtc        Int                // Prix de vente catalogue (ex: 180 000 = 180,000 TND)
+  coutMatiereEstime   Int                @default(0) // Estimation tissu + fournitures
+  coutMoFixeMillimes  Int                @default(0) // Barème façon fixé pour ce modèle (ex: 22 000)
+  fraisAccessoires    Int                @default(0) // Étiquettes, emballage (ex: 3 000)
+  coutRevientEstime   Int                @default(0) // Total estimé (Matières + MO + Accessoires)
+
+  // Grille de tailles utilisée par ce modèle
+  typeGrilleTailles   String             @default("LETTRES") // "LETTRES" (XS-XL) ou "CHIFFRES" (36-46)
+  photoPrincipale     String?
+  actif               Boolean            @default(true)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  deletedAt           DateTime?          // D-003
+
+  modele              Modele?            @relation(fields: [modeleId], references: [id])
+  variantes           VarianteProduit[]
+}
+
+// 2. Variante (Taille x Couleur x Emplacement)
+model VarianteProduit {
+  id                  String                  @id @default(cuid())
+  produitFiniId       String
+  sku                 String                  @unique // ex: JASMINE-CREPE-NOIR-38
+  taille              String                  // "38", "40", "M", "L", etc.
+  couleur             String                  // "Noir", "Vert Émeraude", "Blanc Cassé"
+  codeBarre           String?                 @unique
+  depot               DepotStock              @default(ATELIER)
+  seuilAlerte         Int                     @default(2) // Alerte réassort atelier
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+  deletedAt           DateTime?
+
+  produitFini         ProduitFini             @relation(fields: [produitFiniId], references: [id], onDelete: Cascade)
+  mouvements          MouvementStockProduit[]
+  lignesVente         LigneVente[]
+  lignesRetour        LigneRetour[]
+  ordresFabrication   OrdreFabrication[]
+  echangesEnRetour    RetourCommerce[]        @relation("VarianteEchange")
+}
+
+// 3. Mouvements de stock Produits Finis (D-002 : Stock dynamique)
+model MouvementStockProduit {
+  id                  String               @id @default(cuid())
+  varianteId          String
+  type                TypeMouvementProduit
+  quantite            Int                  // Positif = entrée, Négatif = sortie
+  quantiteAvant       Int                  // Stock calculé avant le mouvement
+  coutUnitaireRevient Int                  @default(0) // Valeur du coût de revient au moment du mouvement
+  referenceDoc        String?              // N° Vente (VTE-...), N° OF (OF-...), N° Retour (RET-...)
+  motif               String?
+  userId              String?
+  createdAt           DateTime             @default(now())
+
+  variante            VarianteProduit      @relation(fields: [varianteId], references: [id], onDelete: Cascade)
+  user                User?                @relation(fields: [userId], references: [id])
+
+  @@index([varianteId, createdAt])
+}
+
+// 4. Vente multicanale
+model Vente {
+  id                   String               @id @default(cuid())
+  numero               String               @unique // D-004 : VTE-2026-0001
+  canal                CanalVente           @default(BOUTIQUE_ATELIER)
+  statut               StatutVente          @default(ENREGISTREE)
+  dateVente            DateTime             @default(now())
+  
+  // Client : optionnel (soit client en base, soit contact direct)
+  clientId             String?
+  nomContactDirect     String?              // ex: "Sarah Ben Salem"
+  handleSocial         String?              // ex: "@sarah_couture" ou "Facebook: Sarah BS"
+  telephoneContact     String?              // ex: "20 123 456"
+
+  // Données financières (D-001 : en millimes)
+  totalArticlesBrut    Int                  // Total articles au prix catalogue
+  remiseMillimes       Int                  @default(0)
+  totalArticlesNet     Int                  // Total articles après remise
+  fraisLivraisonClient Int                  @default(0) // Frais de livraison payés par la cliente
+  montantTotalClient   Int                  // TotalArticlesNet + FraisLivraisonClient
+  
+  // Données de Coût & Marge
+  coutRevientArticles  Int                  @default(0) // Coût matières + MO fixe des pièces vendues
+  coutLivraisonReel    Int                  @default(0) // Frais facturés par la société de transport
+  commissionPlateforme Int                  @default(0) // Frais passerelle / TPE / commission COD
+  beneficeNetReel      Int                  @default(0) // MontantTotalClient - CoutRevient - CoutLivraison - Commission
+
+  // Données Transport & Livraison
+  transporteur         String?              // "Aramex", "Yalidine", "First Delivery", "Coursier privé"
+  numeroSuiviColis     String?              // Tracking number transporteur
+  statutLivraison      StatutLivraison      @default(NON_LIVRABLE)
+  dateExpedition       DateTime?
+  dateLivraisonReelle  DateTime?
+  adresseLivraison     String?
+  villeLivraison       String?              // "Tunis", "Ariana", "Sousse", "Sfax", "Nabeul", etc.
+
+  // Réconciliation Paiement à la Livraison (COD)
+  statutCod            StatutCodReversement @default(NON_APPLICABLE)
+  dateReversementCod   DateTime?            // Date du virement reçu du transporteur
+  referenceBordereauCod String?             // Numéro de bordereau Aramex / Yalidine
+  montantNetReverseCod Int                  @default(0) // Montant viré par le transporteur sur le compte
+
+  notes                String?
+  userId               String               // Vendeur ou utilisateur ayant saisi
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+  deletedAt            DateTime?            // D-003
+
+  client               Client?              @relation(fields: [clientId], references: [id])
+  user                 User                 @relation(fields: [userId], references: [id])
+  lignes               LigneVente[]
+  retours              RetourCommerce[]
+}
+
+// 5. Ligne de Vente
+model LigneVente {
+  id                  String          @id @default(cuid())
+  venteId             String
+  varianteId          String
+  quantite            Int
+  prixUnitaireVente   Int             // millimes
+  coutUnitaireRevient Int             // Coût de revient unitaire (matières + MO)
+  remiseLignePct      Float           @default(0)
+  totalLigneNet       Int             // quantite * prixUnitaire * (1 - remise)
+  margeLigne          Int             // totalLigneNet - (quantite * coutUnitaireRevient)
+
+  vente               Vente           @relation(fields: [venteId], references: [id], onDelete: Cascade)
+  variante            VarianteProduit @relation(fields: [varianteId], references: [id])
+}
+
+// 6. Retours & Échanges
+model RetourCommerce {
+  id                   String              @id @default(cuid())
+  numero               String              @unique // D-004 : RET-2026-0001
+  venteId              String
+  typeRetour           TypeRetourCommerce  @default(ECHANGE_TAILLE)
+  dateRetour           DateTime            @default(now())
+  motifDetaille        String?             // "Cliente préfère la taille au-dessus", "Défaut ourlet"
+  montantRembourse     Int                 @default(0) // millimes
+  fraisRetourPerdus    Int                 @default(0) // Frais transport retour payés par l'atelier
+  
+  // Dans le cas d'un échange : nouvelle variante remise
+  varianteEchangeId    String?
+
+  notes                String?
+  userId               String
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+  deletedAt            DateTime?
+
+  vente                Vente               @relation(fields: [venteId], references: [id])
+  user                 User                @relation(fields: [userId], references: [id])
+  varianteEchange      VarianteProduit?    @relation("VarianteEchange", fields: [varianteEchangeId], references: [id])
+  lignes               LigneRetour[]
+}
+
+model LigneRetour {
+  id                   String                 @id @default(cuid())
+  retourId             String
+  varianteId           String
+  quantite             Int
+  destination          DestinationPieceRetour @default(REMIS_EN_STOCK)
+  observation          String?
+
+  retour               RetourCommerce         @relation(fields: [retourId], references: [id], onDelete: Cascade)
+  variante             VarianteProduit        @relation(fields: [varianteId], references: [id])
+}
